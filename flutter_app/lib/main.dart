@@ -41,9 +41,12 @@ class GsrDashboardPage extends StatefulWidget {
   State<GsrDashboardPage> createState() => _GsrDashboardPageState();
 }
 
+enum _MarkerType { regular, start, stop }
+
 class _SampleMarker {
   const _SampleMarker({
     required this.id,
+    required this.type,
     required this.sampleIndex,
     required this.x,
     required this.y,
@@ -51,10 +54,115 @@ class _SampleMarker {
   });
 
   final int id;
+  final _MarkerType type;
   final int sampleIndex;
   final double x;
   final double y;
   final DateTime createdAt;
+}
+
+class _MarkerDotPainter extends FlDotPainter {
+  const _MarkerDotPainter({
+    required this.dotColor,
+    required this.stroke,
+    required this.label,
+    required this.showLabel,
+    required this.textColor,
+    this.placeLabelLeft = false,
+    this.radius = 4.0,
+  });
+
+  final Color dotColor;
+  final Color stroke;
+  final String label;
+  final bool showLabel;
+  final Color textColor;
+  final bool placeLabelLeft;
+  final double radius;
+
+  @override
+  void draw(Canvas canvas, FlSpot spot, Offset offsetInCanvas) {
+    canvas.drawCircle(
+      offsetInCanvas,
+      radius + 1,
+      Paint()
+        ..color = stroke
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+    canvas.drawCircle(
+      offsetInCanvas,
+      radius,
+      Paint()
+        ..color = dotColor
+        ..style = PaintingStyle.fill,
+    );
+
+    if (!showLabel || label.isEmpty) {
+      return;
+    }
+
+    final TextPainter textPainter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          height: 1.2,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+    )..layout(maxWidth: 140);
+
+    const double hPad = 6;
+    const double vPad = 4;
+    final double boxWidth = textPainter.width + (hPad * 2);
+    final double boxHeight = textPainter.height + (vPad * 2);
+    final double top = offsetInCanvas.dy - boxHeight - 2;
+    final double left = placeLabelLeft
+        ? (offsetInCanvas.dx - 4 - boxWidth)
+        : (offsetInCanvas.dx + 8);
+    final Rect bgRect = Rect.fromLTWH(left, top, boxWidth, boxHeight);
+
+    final RRect rr = RRect.fromRectAndRadius(bgRect, const Radius.circular(7));
+    canvas.drawRRect(rr, Paint()..color = const Color(0xCC5C7488));
+    textPainter.paint(canvas, Offset(bgRect.left + hPad, bgRect.top + vPad));
+  }
+
+  @override
+  Size getSize(FlSpot spot) => Size(radius * 2, radius * 2);
+
+  @override
+  Color get mainColor => dotColor;
+
+  @override
+  FlDotPainter lerp(FlDotPainter a, FlDotPainter b, double t) {
+    if (a is! _MarkerDotPainter || b is! _MarkerDotPainter) {
+      return b;
+    }
+    return _MarkerDotPainter(
+      dotColor: Color.lerp(a.dotColor, b.dotColor, t) ?? b.dotColor,
+      stroke: Color.lerp(a.stroke, b.stroke, t) ?? b.stroke,
+      label: b.label,
+      showLabel: b.showLabel,
+      textColor: Color.lerp(a.textColor, b.textColor, t) ?? b.textColor,
+      placeLabelLeft: b.placeLabelLeft,
+      radius: a.radius + (b.radius - a.radius) * t,
+    );
+  }
+
+  @override
+  List<Object?> get props => <Object?>[
+        dotColor,
+        stroke,
+        label,
+        showLabel,
+        textColor,
+        placeLabelLeft,
+        radius,
+      ];
 }
 
 class _GsrDashboardPageState extends State<GsrDashboardPage> {
@@ -93,6 +201,10 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   bool _autoScaleY = true;
   double? _baselineOhm;
   DateTime? _baselineSetAt;
+  bool _useStartStopRange = false;
+  bool _showMarkerPreview = true;
+  _SampleMarker? _startMarker;
+  _SampleMarker? _stopMarker;
   FlSpot? _selectedRawSpot;
   int _nextMarkerId = 1;
 
@@ -271,6 +383,12 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
         if (_points.isNotEmpty) {
           final double minVisibleX = _points.first.x;
           _markers.removeWhere((m) => m.x < minVisibleX);
+          if (_startMarker != null && _startMarker!.x < minVisibleX) {
+            _startMarker = null;
+          }
+          if (_stopMarker != null && _stopMarker!.x < minVisibleX) {
+            _stopMarker = null;
+          }
         }
 
       });
@@ -290,16 +408,6 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
       return List<FlSpot>.from(_points);
     }
     return _points.sublist(_points.length - count);
-  }
-
-  List<FlSpot> get _visibleDeviationPoints {
-    final double? baseline = _baselineOhm;
-    if (baseline == null) {
-      return <FlSpot>[];
-    }
-    return _visiblePoints
-        .map((FlSpot p) => FlSpot(p.x, p.y - baseline))
-        .toList();
   }
 
   void _calibrateBaseline() {
@@ -400,6 +508,9 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
     setState(() {
       _points.clear();
       _markers.clear();
+      _startMarker = null;
+      _stopMarker = null;
+      _useStartStopRange = false;
       _selectedRawSpot = null;
       _nextMarkerId = 1;
       _firstSampleTs = null;
@@ -417,6 +528,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
     final int sampleIndex = _resolveSampleIndex(base);
     final _SampleMarker marker = _SampleMarker(
       id: _nextMarkerId,
+      type: _MarkerType.regular,
       sampleIndex: sampleIndex,
       x: base.x,
       y: base.y,
@@ -429,6 +541,44 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
       if (_markers.length > 40) {
         _markers.removeAt(0);
       }
+    });
+  }
+
+  void _setStartMarker() {
+    if (_points.isEmpty) {
+      return;
+    }
+
+    final FlSpot base = _selectedRawSpot ?? _points.last;
+    final int sampleIndex = _resolveSampleIndex(base);
+    setState(() {
+      _startMarker = _SampleMarker(
+        id: -1,
+        type: _MarkerType.start,
+        sampleIndex: sampleIndex,
+        x: base.x,
+        y: base.y,
+        createdAt: DateTime.now(),
+      );
+    });
+  }
+
+  void _setStopMarker() {
+    if (_points.isEmpty) {
+      return;
+    }
+
+    final FlSpot base = _selectedRawSpot ?? _points.last;
+    final int sampleIndex = _resolveSampleIndex(base);
+    setState(() {
+      _stopMarker = _SampleMarker(
+        id: -2,
+        type: _MarkerType.stop,
+        sampleIndex: sampleIndex,
+        x: base.x,
+        y: base.y,
+        createdAt: DateTime.now(),
+      );
     });
   }
 
@@ -454,17 +604,68 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   void _clearMarkers() {
     setState(() {
       _markers.clear();
+      _startMarker = null;
+      _stopMarker = null;
+      _useStartStopRange = false;
       _selectedRawSpot = null;
       _nextMarkerId = 1;
     });
   }
 
+  Color _markerColor(_MarkerType type) {
+    switch (type) {
+      case _MarkerType.start:
+        return const Color(0xFF32D57B);
+      case _MarkerType.stop:
+        return const Color(0xFFFF5A6B);
+      case _MarkerType.regular:
+        return const Color(0xFFFFB347);
+    }
+  }
+
+  Color _markerLineColor(_MarkerType type) {
+    switch (type) {
+      case _MarkerType.start:
+        return const Color(0xAA32D57B);
+      case _MarkerType.stop:
+        return const Color(0xAAFF5A6B);
+      case _MarkerType.regular:
+        return const Color(0x88FFB347);
+    }
+  }
+
+  String _markerLabel(_SampleMarker marker) {
+    switch (marker.type) {
+      case _MarkerType.start:
+        return 'S${marker.sampleIndex}';
+      case _MarkerType.stop:
+        return 'E${marker.sampleIndex}';
+      case _MarkerType.regular:
+        return '${marker.sampleIndex}';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final List<FlSpot> visible = _visiblePoints;
-    final bool hasData = visible.isNotEmpty;
-    final double minX = hasData ? visible.first.x : 0;
-    final double maxX = hasData ? visible.last.x : 30;
+    List<FlSpot> visible = _visiblePoints;
+    double minX = visible.isNotEmpty ? visible.first.x : 0;
+    double maxX = visible.isNotEmpty ? visible.last.x : 30;
+
+    final _SampleMarker? start = _startMarker;
+    final _SampleMarker? stop = _stopMarker;
+    final bool hasStartStopRange = _useStartStopRange && start != null && stop != null;
+
+    if (hasStartStopRange) {
+      final double rangeStartX = start.x <= stop.x ? start.x : stop.x;
+      final double rangeStopX = start.x <= stop.x ? stop.x : start.x;
+      final List<FlSpot> ranged = _points
+          .where((FlSpot p) => p.x >= rangeStartX && p.x <= rangeStopX)
+          .toList();
+
+      visible = ranged;
+      minX = rangeStartX;
+      maxX = rangeStopX;
+    }
 
     return Scaffold(
       backgroundColor: _cBg,
@@ -483,7 +684,12 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               children: <Widget>[
                 _buildSmallTitle(),
                 const SizedBox(height: 6),
-                _buildTopPanel(visibleCount: visible.length),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 360),
+                  child: SingleChildScrollView(
+                    child: _buildTopPanel(visibleCount: visible.length),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: _buildChartTabs(
@@ -505,7 +711,12 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
     required double rawMinX,
     required double rawMaxX,
   }) {
-    final List<FlSpot> deviationPoints = _visibleDeviationPoints;
+    final double? baselineForDeviation = _baselineOhm;
+    final List<FlSpot> deviationPoints = baselineForDeviation == null
+        ? <FlSpot>[]
+        : rawPoints
+            .map((FlSpot p) => FlSpot(p.x, p.y - baselineForDeviation))
+            .toList();
     final bool hasDeviation = deviationPoints.isNotEmpty;
     final double devMinX = hasDeviation ? deviationPoints.first.x : rawMinX;
     final double devMaxX = hasDeviation ? deviationPoints.last.x : rawMaxX;
@@ -530,80 +741,107 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
       devMaxY = span;
     }
 
-    final double? baseline = _baselineOhm;
-    final List<_SampleMarker> deviationMarkers = baseline == null
+    final List<_SampleMarker> rawMarkers = <_SampleMarker>[
+      ..._markers,
+      if (_startMarker != null) _startMarker!,
+      if (_stopMarker != null) _stopMarker!,
+    ];
+
+    final List<_SampleMarker> deviationMarkers = baselineForDeviation == null
         ? <_SampleMarker>[]
-        : _markers
+        : rawMarkers
             .map(
               (_SampleMarker marker) => _SampleMarker(
                 id: marker.id,
+                type: marker.type,
                 sampleIndex: marker.sampleIndex,
                 x: marker.x,
-                y: marker.y - baseline,
+                y: marker.y - baselineForDeviation,
                 createdAt: marker.createdAt,
               ),
             )
             .toList();
 
-    return DefaultTabController(
-      length: 2,
-      child: Column(
-        children: <Widget>[
-          Container(
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        // Prevent overflow when the chart area becomes extremely short.
+        if (constraints.maxHeight < 120) {
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: _cPanel,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: const Color(0xFF2B3368)),
             ),
-            child: const TabBar(
-              labelColor: _cText,
-              unselectedLabelColor: _cMuted,
-              indicatorColor: _cAccent,
-              tabs: <Tab>[
-                Tab(text: 'Surowy GSR'),
-                Tab(text: 'Odchylka po kalibracji'),
-              ],
+            child: const Text(
+              'Za malo miejsca na wykres. Zwieksz wysokosc okna aplikacji.',
+              style: TextStyle(color: _cMuted, fontSize: 11),
             ),
-          ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: TabBarView(
-              children: <Widget>[
-                _buildChart(
-                  points: rawPoints,
-                  markers: _markers,
-                  minX: rawMinX,
-                  maxX: rawMaxX,
-                  minY: _minY,
-                  maxY: _maxY,
-                  axisLabel: 'R [ohm]',
-                  emptyHint: 'Brak probek. Polacz urzadzenie i rozpocznij pomiar.',
-                  onTouchedSpot: (FlSpot? spot) {
-                    if (!mounted) {
-                      return;
-                    }
-                    setState(() {
-                      _selectedRawSpot = spot;
-                    });
-                  },
+          );
+        }
+
+        return DefaultTabController(
+          length: 2,
+          child: Column(
+            children: <Widget>[
+              Container(
+                decoration: BoxDecoration(
+                  color: _cPanel,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFF2B3368)),
                 ),
-                _buildChart(
-                  points: deviationPoints,
-                  markers: deviationMarkers,
-                  minX: devMinX,
-                  maxX: devMaxX,
-                  minY: devMinY,
-                  maxY: devMaxY,
-                  axisLabel: 'Delta R [ohm]',
-                  emptyHint: _baselineOhm == null
-                      ? 'Kliknij Kalibruj, aby ustawic punkt odniesienia.'
-                      : 'Brak probek po kalibracji.',
+                child: const TabBar(
+                  labelColor: _cText,
+                  unselectedLabelColor: _cMuted,
+                  indicatorColor: _cAccent,
+                  tabs: <Tab>[
+                    Tab(text: 'Surowy GSR'),
+                    Tab(text: 'Odchylka po kalibracji'),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: TabBarView(
+                  children: <Widget>[
+                    _buildChart(
+                      points: rawPoints,
+                      markers: rawMarkers,
+                      minX: rawMinX,
+                      maxX: rawMaxX,
+                      minY: _minY,
+                      maxY: _maxY,
+                      axisLabel: 'R [ohm]',
+                      emptyHint: 'Brak probek. Polacz urzadzenie i rozpocznij pomiar.',
+                      onTouchedSpot: (FlSpot? spot) {
+                        if (!mounted) {
+                          return;
+                        }
+                        setState(() {
+                          _selectedRawSpot = spot;
+                        });
+                      },
+                    ),
+                    _buildChart(
+                      points: deviationPoints,
+                      markers: deviationMarkers,
+                      minX: devMinX,
+                      maxX: devMaxX,
+                      minY: devMinY,
+                      maxY: devMaxY,
+                      axisLabel: 'Delta R [ohm]',
+                      emptyHint: _baselineOhm == null
+                          ? 'Kliknij Kalibruj, aby ustawic punkt odniesienia.'
+                          : 'Brak probek po kalibracji.',
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -643,21 +881,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
           children: <Widget>[
             _buildConnectionGroup(),
             const SizedBox(height: 6),
-            Row(
-              children: <Widget>[
-                Expanded(child: _statCard('Ostatnia', _formatOhm(_lastFilteredOhm))),
-                const SizedBox(width: 6),
-                Expanded(child: _statCard('Srednia', _formatOhm(_meanY))),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: <Widget>[
-                Expanded(child: _statCard('Probki', '$visibleCount/${_points.length}')),
-                const SizedBox(width: 6),
-                Expanded(child: _statCard('Bledy', '$_errorCount')),
-              ],
-            ),
+            _buildStatsSection(visibleCount: visibleCount),
             const SizedBox(height: 6),
             _buildCalibrationAndMarkersGroup(),
           ],
@@ -667,57 +891,81 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
           children: <Widget>[
             _buildControlGroup(
               title: 'Okno czasowe wykresu',
-              child: _buildSliderWithInput(
-                label: 'Wyswietlane probki (ostatnie N)',
-                unit: 'probek',
-                value: _windowSampleCount,
-                min: _minWindowSamples.toDouble(),
-                max: _maxWindowSamples.toDouble(),
-                divisions: _maxWindowSamples - _minWindowSamples,
-                controller: _windowSamplesController,
-                onSliderChanged: (double next) {
-                  setState(() {
-                    _windowSampleCount = next;
-                    _windowSamplesController.text = next.round().toString();
-                  });
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final Widget sampleWindow = _buildSliderWithInput(
+                    label: 'Wyswietlane probki (ostatnie N)',
+                    unit: 'probek',
+                    value: _windowSampleCount,
+                    min: _minWindowSamples.toDouble(),
+                    max: _maxWindowSamples.toDouble(),
+                    divisions: _maxWindowSamples - _minWindowSamples,
+                    controller: _windowSamplesController,
+                    onSliderChanged: (double next) {
+                      setState(() {
+                        _windowSampleCount = next;
+                        _windowSamplesController.text = next.round().toString();
+                      });
+                    },
+                    onSubmitted: _applyWindowSamplesFromInput,
+                    valueTextBuilder: (double value) => '${value.round()} probek',
+                  );
+
+                  final Widget rangeToggle = Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0x221B2558),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF3A457C)),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        const Expanded(
+                          child: Text(
+                            'Zakres osi X\nwg Start/Stop',
+                            style: TextStyle(color: _cText, fontSize: 11, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Switch.adaptive(
+                          value: _useStartStopRange,
+                          activeThumbColor: _cAccent,
+                          onChanged: (bool enabled) {
+                            setState(() {
+                              _useStartStopRange = enabled;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+
+                  if (constraints.maxWidth >= 560) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(flex: 3, child: sampleWindow),
+                        const SizedBox(width: 6),
+                        Expanded(flex: 2, child: rangeToggle),
+                      ],
+                    );
+                  }
+
+                  return Column(
+                    children: <Widget>[
+                      sampleWindow,
+                      const SizedBox(height: 6),
+                      rangeToggle,
+                    ],
+                  );
                 },
-                onSubmitted: _applyWindowSamplesFromInput,
-                valueTextBuilder: (double value) => '${value.round()} probek',
               ),
             ),
             const SizedBox(height: 6),
             _buildControlGroup(
               title: 'Skalowanie osi',
-              child: Column(
-                children: <Widget>[
-                  Container(
-                    decoration: BoxDecoration(
-                      color: _cPanelAlt,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFF313A71)),
-                    ),
-                    child: SwitchListTile.adaptive(
-                      value: _autoScaleY,
-                      activeThumbColor: _cAccent,
-                      title: const Text(
-                        'Automatyczna skala osi Y',
-                        style: TextStyle(color: _cText, fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        _autoScaleY
-                            ? 'Zakres: ${_compactNumber(_autoMinY)} - ${_compactNumber(_autoMaxY)} ohm'
-                            : 'Tryb reczny: ustawiasz maksymalna wartosc osi Y',
-                        style: const TextStyle(color: _cMuted, fontSize: 11),
-                      ),
-                      onChanged: (bool v) {
-                        setState(() {
-                          _autoScaleY = v;
-                        });
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  _buildSliderWithInput(
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final Widget yRangeControl = _buildSliderWithInput(
                     label: 'Zakres osi Y (max)',
                     unit: 'ohm',
                     value: _yAxisMax,
@@ -734,8 +982,70 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                     onSubmitted: _applyYAxisMaxFromInput,
                     valueTextBuilder: (double value) => '${value.round()} ohm',
                     enabled: !_autoScaleY,
-                  ),
-                ],
+                  );
+
+                  final Widget autoScaleToggle = Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: _cPanelAlt,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF313A71)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            const Expanded(
+                              child: Text(
+                                'Automatyczna\nskala osi Y',
+                                style: TextStyle(
+                                  color: _cText,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Switch.adaptive(
+                              value: _autoScaleY,
+                              activeThumbColor: _cAccent,
+                              onChanged: (bool v) {
+                                setState(() {
+                                  _autoScaleY = v;
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                        Text(
+                          _autoScaleY
+                              ? 'Zakres: ${_compactNumber(_autoMinY)} - ${_compactNumber(_autoMaxY)} ohm'
+                              : 'Tryb reczny: ustawiasz max osi Y',
+                          style: const TextStyle(color: _cMuted, fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  );
+
+                  if (constraints.maxWidth >= 560) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(flex: 3, child: yRangeControl),
+                        const SizedBox(width: 6),
+                        Expanded(flex: 2, child: autoScaleToggle),
+                      ],
+                    );
+                  }
+
+                  return Column(
+                    children: <Widget>[
+                      yRangeControl,
+                      const SizedBox(height: 6),
+                      autoScaleToggle,
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -846,19 +1156,51 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
     );
   }
 
+  Widget _buildStatsSection({required int visibleCount}) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final List<Widget> statItems = <Widget>[
+          Expanded(child: _statCard('Ostatnia', _formatOhm(_lastFilteredOhm))),
+          const SizedBox(width: 6),
+          Expanded(child: _statCard('Srednia', _formatOhm(_meanY))),
+          const SizedBox(width: 6),
+          Expanded(child: _statCard('Probki', '$visibleCount/${_points.length}')),
+          const SizedBox(width: 6),
+          Expanded(child: _statCard('Bledy', '$_errorCount')),
+        ];
+
+        if (constraints.maxWidth >= 760) {
+          return Row(children: statItems);
+        }
+
+        return Column(
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(child: _statCard('Ostatnia', _formatOhm(_lastFilteredOhm))),
+                const SizedBox(width: 6),
+                Expanded(child: _statCard('Srednia', _formatOhm(_meanY))),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: <Widget>[
+                Expanded(child: _statCard('Probki', '$visibleCount/${_points.length}')),
+                const SizedBox(width: 6),
+                Expanded(child: _statCard('Bledy', '$_errorCount')),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildCalibrationAndMarkersGroup() {
     return _buildControlGroup(
       title: 'Kalibracja i znaczniki',
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
-            const double sectionGap = 4;
-            final int columns = constraints.maxWidth >= 680
-              ? 3
-              : (constraints.maxWidth >= 520 ? 2 : 1);
-          final double sectionWidth = columns == 1
-              ? constraints.maxWidth
-              : (constraints.maxWidth - (columns - 1) * sectionGap) / columns;
-
           Widget themedSection({
             required String title,
             required Widget child,
@@ -888,91 +1230,83 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             );
           }
 
-          final Widget sessionSection = themedSection(
-            title: 'Sesja',
-            child: OutlinedButton.icon(
-              onPressed: _clearSeries,
-              icon: const Icon(Icons.cleaning_services_outlined),
-              label: const Text('Wyczysc wykres'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _cText,
-                side: const BorderSide(color: Color(0xFF3A457C)),
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              ),
-            ),
-          );
-
-          final Widget markersSection = themedSection(
-            title: 'Znaczniki',
+          final Widget actionsSection = themedSection(
+            title: 'Akcje',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                Row(
                   children: <Widget>[
-                    FilledButton.tonalIcon(
-                      onPressed: _addMarker,
-                      icon: const Icon(Icons.bookmark_add_outlined),
-                      label: const Text('Dodaj znacznik'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF2F2A73),
-                        foregroundColor: _cText,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _clearSeries,
+                        icon: const Icon(Icons.cleaning_services_outlined),
+                        label: const Text('Wyczysc wykres'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _cText,
+                          side: const BorderSide(color: Color(0xFF3A457C)),
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
                       ),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _markers.isNotEmpty ? _clearMarkers : null,
-                      icon: const Icon(Icons.bookmarks_outlined),
-                      label: const Text('Wyczysc znaczniki'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _cText,
-                        side: const BorderSide(color: Color(0xFF3A457C)),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: (_markers.isNotEmpty || _startMarker != null || _stopMarker != null)
+                            ? _clearMarkers
+                            : null,
+                        icon: const Icon(Icons.bookmarks_outlined),
+                        label: const Text('Wyczysc znaczniki'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _cText,
+                          side: const BorderSide(color: Color(0xFF3A457C)),
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 5),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: const Color(0x221B2558),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF3A457C)),
-                  ),
-                  child: Text(
-                    _markers.isEmpty
-                        ? 'Znaczniki: brak'
-                        : 'Znaczniki: ${_markers.length} (ostatnia probka: ${_markers.last.sampleIndex})',
-                    style: const TextStyle(color: _cMuted, fontSize: 11),
-                  ),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: _calibrateBaseline,
+                        icon: const Icon(Icons.track_changes),
+                        label: const Text('Kalibruj'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF27306A),
+                          foregroundColor: _cText,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _showMarkerPreview = !_showMarkerPreview;
+                          });
+                        },
+                        icon: Icon(_showMarkerPreview ? Icons.visibility_off : Icons.visibility),
+                        label: Text(_showMarkerPreview ? 'Ukryj podglad' : 'Pokaz podglad'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _cText,
+                          side: const BorderSide(color: Color(0xFF3A457C)),
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          );
-
-          final Widget calibrationSection = themedSection(
-            title: 'Kalibracja',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                FilledButton.tonalIcon(
-                  onPressed: _calibrateBaseline,
-                  icon: const Icon(Icons.track_changes),
-                  label: const Text('Kalibruj'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF27306A),
-                    foregroundColor: _cText,
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  ),
-                ),
-                const SizedBox(height: 5),
+                const SizedBox(height: 6),
                 Container(
+                  width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                   decoration: BoxDecoration(
                     color: const Color(0x221B2558),
@@ -984,6 +1318,8 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                         ? 'Kalibracja: brak punktu odniesienia'
                         : 'Baseline: ${_formatOhm(_baselineOhm!)}'
                             '${_baselineSetAt == null ? '' : ' @ ${_baselineSetAt!.hour.toString().padLeft(2, '0')}:${_baselineSetAt!.minute.toString().padLeft(2, '0')}:${_baselineSetAt!.second.toString().padLeft(2, '0')}'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: _cMuted, fontSize: 11),
                   ),
                 ),
@@ -991,16 +1327,179 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             ),
           );
 
-          return Wrap(
-            spacing: sectionGap,
-            runSpacing: sectionGap,
+          final Widget markersSection = themedSection(
+            title: 'Znaczniki',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: 158,
+                      child: FilledButton.icon(
+                        onPressed: _setStartMarker,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: const Text('Start'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF1F8E56),
+                          foregroundColor: _cText,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _buildMarkerStatusRow(
+                        markerLabel: 'Start',
+                        markerColor: const Color(0xFF2A9E64),
+                        markerBg: const Color(0x1D1F8E56),
+                        info: _startMarker == null
+                            ? 'brak'
+                            : 'probka ${_startMarker!.sampleIndex}, t=${_startMarker!.x.toStringAsFixed(1)} s',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: 158,
+                      child: FilledButton.tonalIcon(
+                        onPressed: _addMarker,
+                        icon: const Icon(Icons.bookmark_add_outlined),
+                        label: const Text('Dodaj znacznik'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF2F2A73),
+                          foregroundColor: _cText,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _buildMarkerStatusRow(
+                        markerLabel: 'Zwykly',
+                        markerColor: const Color(0xFFFFB347),
+                        markerBg: const Color(0x221B2558),
+                        info: _markers.isEmpty
+                            ? 'brak'
+                            : '${_markers.length} szt., ostatnia probka ${_markers.last.sampleIndex}',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: 158,
+                      child: FilledButton.icon(
+                        onPressed: _setStopMarker,
+                        icon: const Icon(Icons.stop_rounded),
+                        label: const Text('Stop'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFB33D4A),
+                          foregroundColor: _cText,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _buildMarkerStatusRow(
+                        markerLabel: 'Stop',
+                        markerColor: const Color(0xFFE26471),
+                        markerBg: const Color(0x1DB33D4A),
+                        info: _stopMarker == null
+                            ? 'brak'
+                            : 'probka ${_stopMarker!.sampleIndex}, t=${_stopMarker!.x.toStringAsFixed(1)} s',
+                      ),
+                    ),
+                  ],
+                ),
+                if (_useStartStopRange && (_startMarker == null || _stopMarker == null))
+                  const Padding(
+                    padding: EdgeInsets.only(top: 5),
+                    child: Text(
+                      'Aby uzyc zakresu, ustaw oba znaczniki: Start i Stop.',
+                      style: TextStyle(color: Color(0xFFE2A58B), fontSize: 10),
+                    ),
+                  ),
+              ],
+            ),
+          );
+
+          if (constraints.maxWidth < 720) {
+            return Column(
+              children: <Widget>[
+                actionsSection,
+                const SizedBox(height: 4),
+                markersSection,
+              ],
+            );
+          }
+
+          const double gap = 6;
+          final double leftWidth = constraints.maxWidth * 0.35;
+          final double rightWidth = constraints.maxWidth - leftWidth - gap;
+
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              SizedBox(width: sectionWidth, child: sessionSection),
-              SizedBox(width: sectionWidth, child: calibrationSection),
-              SizedBox(width: sectionWidth, child: markersSection),
+              SizedBox(width: leftWidth, child: actionsSection),
+              const SizedBox(width: gap),
+              SizedBox(width: rightWidth, child: markersSection),
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildMarkerStatusRow({
+    required String markerLabel,
+    required Color markerColor,
+    required Color markerBg,
+    required String info,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: markerBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF3A457C)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: markerColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 56,
+            child: Text(
+              markerLabel,
+              style: const TextStyle(color: _cText, fontSize: 11, fontWeight: FontWeight.w700),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              info,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: _cMuted, fontSize: 11),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1172,22 +1671,30 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               ),
             ),
             ...markers.map(
-              (_SampleMarker marker) => LineChartBarData(
-                spots: <FlSpot>[FlSpot(marker.x, marker.y)],
-                isCurved: false,
-                color: const Color(0xFFFFB347),
-                barWidth: 0,
-                dotData: FlDotData(
-                  show: true,
-                  getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
-                    radius: 4,
-                    color: const Color(0xFFFFB347),
-                    strokeWidth: 1,
-                    strokeColor: const Color(0xFF1A1D36),
+              (_SampleMarker marker) {
+                final Color markerColor = _markerColor(marker.type);
+                final String markerValueLabel =
+                    'Czas: ${marker.x.toStringAsFixed(1)} s\n$axisLabel: ${marker.y.round()}';
+                return LineChartBarData(
+                  spots: <FlSpot>[FlSpot(marker.x, marker.y)],
+                  isCurved: false,
+                  color: markerColor,
+                  barWidth: 0,
+                  dotData: FlDotData(
+                    show: true,
+                    getDotPainter: (_, __, ___, ____) => _MarkerDotPainter(
+                      radius: marker.type == _MarkerType.regular ? 4 : 4.7,
+                      dotColor: markerColor,
+                      stroke: const Color(0xFF1A1D36),
+                      label: markerValueLabel,
+                      showLabel: _showMarkerPreview,
+                      textColor: _cText,
+                      placeLabelLeft: marker.type == _MarkerType.stop,
+                    ),
                   ),
-                ),
-                belowBarData: BarAreaData(show: false),
-              ),
+                  belowBarData: BarAreaData(show: false),
+                );
+              },
             ),
           ];
 
@@ -1217,6 +1724,37 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               clipData: FlClipData.all(),
               lineTouchData: LineTouchData(
                 enabled: true,
+                touchTooltipData: LineTouchTooltipData(
+                  fitInsideHorizontally: true,
+                  fitInsideVertically: true,
+                  tooltipRoundedRadius: 8,
+                  tooltipPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  getTooltipItems: (List<LineBarSpot> touchedSpots) {
+                    if (touchedSpots.isEmpty) {
+                      return <LineTooltipItem?>[];
+                    }
+
+                    // fl_chart requires the tooltip items list to match touchedSpots size.
+                    // Show only one tooltip (prefer main series), return null for others.
+                    final int mainSeriesIndex = touchedSpots.indexWhere((LineBarSpot s) => s.barIndex == 0);
+                    final int shownIndex = mainSeriesIndex >= 0 ? mainSeriesIndex : 0;
+
+                    return List<LineTooltipItem?>.generate(touchedSpots.length, (int i) {
+                      if (i != shownIndex) {
+                        return null;
+                      }
+                      final LineBarSpot spot = touchedSpots[i];
+                      return LineTooltipItem(
+                        'Czas: ${spot.x.toStringAsFixed(1)} s\n$axisLabel: ${spot.y.round()}',
+                        const TextStyle(
+                          color: _cText,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      );
+                    });
+                  },
+                ),
                 touchCallback: (FlTouchEvent event, LineTouchResponse? touchResponse) {
                   if (onTouchedSpot == null) {
                     return;
@@ -1232,19 +1770,19 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                     .map(
                       (_SampleMarker marker) => VerticalLine(
                         x: marker.x,
-                        color: const Color(0x88FFB347),
-                        strokeWidth: 1,
-                        dashArray: <int>[6, 4],
+                        color: _markerLineColor(marker.type),
+                        strokeWidth: marker.type == _MarkerType.regular ? 1 : 1.6,
+                        dashArray: marker.type == _MarkerType.regular ? <int>[6, 4] : <int>[4, 3],
                         label: VerticalLineLabel(
                           show: true,
                           alignment: Alignment.bottomRight,
                           padding: const EdgeInsets.only(top: 6, left: 8),
-                          style: const TextStyle(
-                            color: Color(0xFFFFD9A1),
+                          style: TextStyle(
+                            color: _markerColor(marker.type),
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
                           ),
-                          labelResolver: (VerticalLine line) => '${marker.sampleIndex}',
+                          labelResolver: (VerticalLine line) => _markerLabel(marker),
                         ),
                       ),
                     )
@@ -1356,22 +1894,10 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
     if (value <= 0) {
       return '-';
     }
-    if (value >= 1000000) {
-      return '${(value / 1000000).toStringAsFixed(2)} Mohm';
-    }
-    if (value >= 1000) {
-      return '${(value / 1000).toStringAsFixed(2)} kohm';
-    }
-    return '${value.toStringAsFixed(0)} ohm';
+    return '${value.round()} ohm';
   }
 
   String _compactNumber(double value) {
-    if (value >= 1000000) {
-      return '${(value / 1000000).toStringAsFixed(1)}M';
-    }
-    if (value >= 1000) {
-      return '${(value / 1000).toStringAsFixed(0)}k';
-    }
-    return value.toStringAsFixed(0);
+    return value.round().toString();
   }
 }
