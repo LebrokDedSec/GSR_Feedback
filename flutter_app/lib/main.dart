@@ -495,15 +495,6 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
     return _autoScaleY ? _autoMaxY : _yAxisMax;
   }
 
-  double get _meanY {
-    final List<FlSpot> visible = _visiblePoints;
-    if (visible.isEmpty) {
-      return 0;
-    }
-    final double sum = visible.fold(0.0, (double p, FlSpot e) => p + e.y);
-    return sum / visible.length;
-  }
-
   void _clearSeries() {
     setState(() {
       _points.clear();
@@ -879,9 +870,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
 
         final Widget leftColumn = Column(
           children: <Widget>[
-            _buildConnectionGroup(),
-            const SizedBox(height: 6),
-            _buildStatsSection(visibleCount: visibleCount),
+            _buildConnectionAndStatsRow(visibleCount: visibleCount),
             const SizedBox(height: 6),
             _buildCalibrationAndMarkersGroup(),
           ],
@@ -940,13 +929,18 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                   );
 
                   if (constraints.maxWidth >= 560) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Expanded(flex: 3, child: sampleWindow),
-                        const SizedBox(width: 6),
-                        Expanded(flex: 2, child: rangeToggle),
-                      ],
+                    return IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Expanded(flex: 11, child: sampleWindow),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 4,
+                            child: SizedBox(height: double.infinity, child: rangeToggle),
+                          ),
+                        ],
+                      ),
                     );
                   }
 
@@ -1028,13 +1022,18 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                   );
 
                   if (constraints.maxWidth >= 560) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Expanded(flex: 3, child: yRangeControl),
-                        const SizedBox(width: 6),
-                        Expanded(flex: 2, child: autoScaleToggle),
-                      ],
+                    return IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Expanded(flex: 11, child: yRangeControl),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 4,
+                            child: SizedBox(height: double.infinity, child: autoScaleToggle),
+                          ),
+                        ],
+                      ),
                     );
                   }
 
@@ -1067,6 +1066,31 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             leftColumn,
             const SizedBox(height: 6),
             rightColumn,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildConnectionAndStatsRow({required int visibleCount}) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        if (constraints.maxWidth >= 700) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(flex: 8, child: _buildConnectionGroup()),
+              const SizedBox(width: 6),
+              Expanded(flex: 3, child: _buildStatsSection(visibleCount: visibleCount)),
+            ],
+          );
+        }
+
+        return Column(
+          children: <Widget>[
+            _buildConnectionGroup(),
+            const SizedBox(height: 6),
+            _buildStatsSection(visibleCount: visibleCount),
           ],
         );
       },
@@ -1157,48 +1181,20 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   }
 
   Widget _buildStatsSection({required int visibleCount}) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final List<Widget> statItems = <Widget>[
-          Expanded(child: _statCard('Ostatnia', _formatOhm(_lastFilteredOhm))),
-          const SizedBox(width: 6),
-          Expanded(child: _statCard('Srednia', _formatOhm(_meanY))),
-          const SizedBox(width: 6),
-          Expanded(child: _statCard('Probki', '$visibleCount/${_points.length}')),
-          const SizedBox(width: 6),
-          Expanded(child: _statCard('Bledy', '$_errorCount')),
-        ];
-
-        if (constraints.maxWidth >= 760) {
-          return Row(children: statItems);
-        }
-
-        return Column(
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(child: _statCard('Ostatnia', _formatOhm(_lastFilteredOhm))),
-                const SizedBox(width: 6),
-                Expanded(child: _statCard('Srednia', _formatOhm(_meanY))),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: <Widget>[
-                Expanded(child: _statCard('Probki', '$visibleCount/${_points.length}')),
-                const SizedBox(width: 6),
-                Expanded(child: _statCard('Bledy', '$_errorCount')),
-              ],
-            ),
-          ],
-        );
-      },
+    return Row(
+      children: <Widget>[
+        Expanded(child: _statCard('Ostatnia', _formatOhm(_lastFilteredOhm))),
+        const SizedBox(width: 6),
+        Expanded(child: _statCard('Probki', '$visibleCount/${_points.length}')),
+        const SizedBox(width: 6),
+        Expanded(child: _statCard('Bledy', '$_errorCount')),
+      ],
     );
   }
 
   Widget _buildCalibrationAndMarkersGroup() {
     return _buildControlGroup(
-      title: 'Kalibracja i znaczniki',
+      title: '',
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           Widget themedSection({
@@ -1505,6 +1501,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   }
 
   Widget _buildControlGroup({required String title, required Widget child}) {
+    final bool hasTitle = title.trim().isNotEmpty;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(7),
@@ -1516,16 +1513,17 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            title,
-            style: const TextStyle(
-              color: _cMuted,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.2,
+          if (hasTitle)
+            Text(
+              title,
+              style: const TextStyle(
+                color: _cMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+              ),
             ),
-          ),
-          const SizedBox(height: 5),
+          if (hasTitle) const SizedBox(height: 5),
           child,
         ],
       ),
@@ -1842,7 +1840,18 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                   ),
                 ),
                 bottomTitles: AxisTitles(
-                  axisNameSize: 0,
+                  axisNameSize: 20,
+                  axisNameWidget: const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Czas [s]',
+                      style: TextStyle(
+                        color: _cMuted,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                   sideTitles: SideTitles(
                     showTitles: true,
                     reservedSize: 16,
