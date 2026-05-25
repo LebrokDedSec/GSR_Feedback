@@ -658,6 +658,8 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                 Expanded(child: _statCard('Bledy', '$_errorCount')),
               ],
             ),
+            const SizedBox(height: 6),
+            _buildCalibrationAndMarkersGroup(),
           ],
         );
 
@@ -838,7 +840,57 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
             ),
-            OutlinedButton.icon(
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCalibrationAndMarkersGroup() {
+    return _buildControlGroup(
+      title: 'Kalibracja i znaczniki',
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+            const double sectionGap = 4;
+            final int columns = constraints.maxWidth >= 680
+              ? 3
+              : (constraints.maxWidth >= 520 ? 2 : 1);
+          final double sectionWidth = columns == 1
+              ? constraints.maxWidth
+              : (constraints.maxWidth - (columns - 1) * sectionGap) / columns;
+
+          Widget themedSection({
+            required String title,
+            required Widget child,
+          }) {
+            return Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: const Color(0x161D4771),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF34407A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: _cMuted,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  child,
+                ],
+              ),
+            );
+          }
+
+          final Widget sessionSection = themedSection(
+            title: 'Sesja',
+            child: OutlinedButton.icon(
               onPressed: _clearSeries,
               icon: const Icon(Icons.cleaning_services_outlined),
               label: const Text('Wyczysc wykres'),
@@ -849,69 +901,106 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
             ),
-            FilledButton.tonalIcon(
-              onPressed: _calibrateBaseline,
-              icon: const Icon(Icons.track_changes),
-              label: const Text('Kalibruj'),
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF27306A),
-                foregroundColor: _cText,
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              ),
-            ),
-            FilledButton.tonalIcon(
-              onPressed: _addMarker,
-              icon: const Icon(Icons.bookmark_add_outlined),
-              label: const Text('Dodaj znacznik'),
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF2F2A73),
-                foregroundColor: _cText,
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: _markers.isNotEmpty ? _clearMarkers : null,
-              icon: const Icon(Icons.bookmarks_outlined),
-              label: const Text('Wyczysc znaczniki'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _cText,
-                side: const BorderSide(color: Color(0xFF3A457C)),
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0x221B2558),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF3A457C)),
-              ),
-              child: Text(
-                _baselineOhm == null
-                    ? 'Kalibracja: brak punktu odniesienia'
-                    : 'Baseline: ${_formatOhm(_baselineOhm!)}'
-                        '${_baselineSetAt == null ? '' : ' @ ${_baselineSetAt!.hour.toString().padLeft(2, '0')}:${_baselineSetAt!.minute.toString().padLeft(2, '0')}:${_baselineSetAt!.second.toString().padLeft(2, '0')}'}',
-                style: const TextStyle(color: _cMuted, fontSize: 11),
-              ),
-            ),
-            if (_markers.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0x221B2558),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFF3A457C)),
+          );
+
+          final Widget markersSection = themedSection(
+            title: 'Znaczniki',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    FilledButton.tonalIcon(
+                      onPressed: _addMarker,
+                      icon: const Icon(Icons.bookmark_add_outlined),
+                      label: const Text('Dodaj znacznik'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF2F2A73),
+                        foregroundColor: _cText,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _markers.isNotEmpty ? _clearMarkers : null,
+                      icon: const Icon(Icons.bookmarks_outlined),
+                      label: const Text('Wyczysc znaczniki'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _cText,
+                        side: const BorderSide(color: Color(0xFF3A457C)),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                    ),
+                  ],
                 ),
-                child: Text(
-                  'Znaczniki: ${_markers.length} (ostatnia probka: ${_markers.last.sampleIndex})',
-                  style: const TextStyle(color: _cMuted, fontSize: 11),
+                const SizedBox(height: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0x221B2558),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF3A457C)),
+                  ),
+                  child: Text(
+                    _markers.isEmpty
+                        ? 'Znaczniki: brak'
+                        : 'Znaczniki: ${_markers.length} (ostatnia probka: ${_markers.last.sampleIndex})',
+                    style: const TextStyle(color: _cMuted, fontSize: 11),
+                  ),
                 ),
-              ),
-          ],
-        ),
+              ],
+            ),
+          );
+
+          final Widget calibrationSection = themedSection(
+            title: 'Kalibracja',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                FilledButton.tonalIcon(
+                  onPressed: _calibrateBaseline,
+                  icon: const Icon(Icons.track_changes),
+                  label: const Text('Kalibruj'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF27306A),
+                    foregroundColor: _cText,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0x221B2558),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF3A457C)),
+                  ),
+                  child: Text(
+                    _baselineOhm == null
+                        ? 'Kalibracja: brak punktu odniesienia'
+                        : 'Baseline: ${_formatOhm(_baselineOhm!)}'
+                            '${_baselineSetAt == null ? '' : ' @ ${_baselineSetAt!.hour.toString().padLeft(2, '0')}:${_baselineSetAt!.minute.toString().padLeft(2, '0')}:${_baselineSetAt!.second.toString().padLeft(2, '0')}'}',
+                    style: const TextStyle(color: _cMuted, fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
+          );
+
+          return Wrap(
+            spacing: sectionGap,
+            runSpacing: sectionGap,
+            children: <Widget>[
+              SizedBox(width: sectionWidth, child: sessionSection),
+              SizedBox(width: sectionWidth, child: calibrationSection),
+              SizedBox(width: sectionWidth, child: markersSection),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1215,30 +1304,20 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                   ),
                 ),
                 bottomTitles: AxisTitles(
-                  axisNameSize: 32,
-                  axisNameWidget: const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      'Czas [s]',
-                      style: TextStyle(
-                        color: _cText,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+                  axisNameSize: 0,
                   sideTitles: SideTitles(
                     showTitles: true,
+                    reservedSize: 16,
                     interval: (maxX - minX) <= 0 ? 1 : (maxX - minX) / 6,
                     getTitlesWidget: (double value, TitleMeta meta) {
                       return SideTitleWidget(
                         axisSide: meta.axisSide,
-                        space: 6,
+                        space: 0,
                         child: Text(
                           value.toStringAsFixed(1),
                           softWrap: false,
                           maxLines: 1,
-                          style: const TextStyle(fontSize: 11, color: _cMuted),
+                          style: const TextStyle(fontSize: 10, color: _cMuted),
                         ),
                       );
                     },
