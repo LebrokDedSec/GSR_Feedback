@@ -41,6 +41,22 @@ class GsrDashboardPage extends StatefulWidget {
   State<GsrDashboardPage> createState() => _GsrDashboardPageState();
 }
 
+class _SampleMarker {
+  const _SampleMarker({
+    required this.id,
+    required this.sampleIndex,
+    required this.x,
+    required this.y,
+    required this.createdAt,
+  });
+
+  final int id;
+  final int sampleIndex;
+  final double x;
+  final double y;
+  final DateTime createdAt;
+}
+
 class _GsrDashboardPageState extends State<GsrDashboardPage> {
   static const int _maxBufferPoints = 2000;
   static const int _minWindowSamples = 10;
@@ -57,6 +73,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   static const Color _cMuted = Color(0xFF8D94B8);
 
   final List<FlSpot> _points = <FlSpot>[];
+  final List<_SampleMarker> _markers = <_SampleMarker>[];
   final TextEditingController _windowSamplesController = TextEditingController();
   final TextEditingController _yAxisMaxController = TextEditingController();
 
@@ -76,6 +93,8 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   bool _autoScaleY = true;
   double? _baselineOhm;
   DateTime? _baselineSetAt;
+  FlSpot? _selectedRawSpot;
+  int _nextMarkerId = 1;
 
   @override
   void initState() {
@@ -249,6 +268,11 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
           _points.removeAt(0);
         }
 
+        if (_points.isNotEmpty) {
+          final double minVisibleX = _points.first.x;
+          _markers.removeWhere((m) => m.x < minVisibleX);
+        }
+
       });
     } catch (_) {
       // Pomijamy linie nie-JSON, np. pojedyncze logi debug.
@@ -375,9 +399,63 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   void _clearSeries() {
     setState(() {
       _points.clear();
+      _markers.clear();
+      _selectedRawSpot = null;
+      _nextMarkerId = 1;
       _firstSampleTs = null;
       _lastFilteredOhm = 0;
       _errorCount = 0;
+    });
+  }
+
+  void _addMarker() {
+    if (_points.isEmpty) {
+      return;
+    }
+
+    final FlSpot base = _selectedRawSpot ?? _points.last;
+    final int sampleIndex = _resolveSampleIndex(base);
+    final _SampleMarker marker = _SampleMarker(
+      id: _nextMarkerId,
+      sampleIndex: sampleIndex,
+      x: base.x,
+      y: base.y,
+      createdAt: DateTime.now(),
+    );
+
+    setState(() {
+      _nextMarkerId++;
+      _markers.add(marker);
+      if (_markers.length > 40) {
+        _markers.removeAt(0);
+      }
+    });
+  }
+
+  int _resolveSampleIndex(FlSpot spot) {
+    if (_points.isEmpty) {
+      return 0;
+    }
+
+    int bestIndex = 0;
+    double bestDistance = (spot.x - _points.first.x).abs();
+
+    for (int i = 1; i < _points.length; i++) {
+      final double distance = (spot.x - _points[i].x).abs();
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = i;
+      }
+    }
+
+    return bestIndex + 1;
+  }
+
+  void _clearMarkers() {
+    setState(() {
+      _markers.clear();
+      _selectedRawSpot = null;
+      _nextMarkerId = 1;
     });
   }
 
@@ -400,24 +478,18 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
             child: Column(
               children: <Widget>[
                 _buildSmallTitle(),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
+                _buildTopPanel(visibleCount: visible.length),
+                const SizedBox(height: 8),
                 Expanded(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      children: <Widget>[
-                        _buildTopPanel(visibleCount: visible.length),
-                        const SizedBox(height: 14),
-                        _buildChartTabs(
-                          rawPoints: visible,
-                          rawMinX: minX,
-                          rawMaxX: maxX,
-                        ),
-                      ],
-                    ),
+                  child: _buildChartTabs(
+                    rawPoints: visible,
+                    rawMinX: minX,
+                    rawMaxX: maxX,
                   ),
                 ),
               ],
@@ -458,57 +530,79 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
       devMaxY = span;
     }
 
-    return SizedBox(
-      height: 430,
-      child: DefaultTabController(
-        length: 2,
-        child: Column(
-          children: <Widget>[
-            Container(
-              decoration: BoxDecoration(
-                color: _cPanel,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF2B3368)),
+    final double? baseline = _baselineOhm;
+    final List<_SampleMarker> deviationMarkers = baseline == null
+        ? <_SampleMarker>[]
+        : _markers
+            .map(
+              (_SampleMarker marker) => _SampleMarker(
+                id: marker.id,
+                sampleIndex: marker.sampleIndex,
+                x: marker.x,
+                y: marker.y - baseline,
+                createdAt: marker.createdAt,
               ),
-              child: const TabBar(
-                labelColor: _cText,
-                unselectedLabelColor: _cMuted,
-                indicatorColor: _cAccent,
-                tabs: <Tab>[
-                  Tab(text: 'Surowy GSR'),
-                  Tab(text: 'Odchylka po kalibracji'),
-                ],
-              ),
+            )
+            .toList();
+
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: <Widget>[
+          Container(
+            decoration: BoxDecoration(
+              color: _cPanel,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFF2B3368)),
             ),
-            const SizedBox(height: 10),
-            Expanded(
-              child: TabBarView(
-                children: <Widget>[
-                  _buildChart(
-                    points: rawPoints,
-                    minX: rawMinX,
-                    maxX: rawMaxX,
-                    minY: _minY,
-                    maxY: _maxY,
-                    axisLabel: 'R [ohm]',
-                    emptyHint: 'Brak probek. Polacz urzadzenie i rozpocznij pomiar.',
-                  ),
-                  _buildChart(
-                    points: deviationPoints,
-                    minX: devMinX,
-                    maxX: devMaxX,
-                    minY: devMinY,
-                    maxY: devMaxY,
-                    axisLabel: 'Delta R [ohm]',
-                    emptyHint: _baselineOhm == null
-                        ? 'Kliknij Kalibruj, aby ustawic punkt odniesienia.'
-                        : 'Brak probek po kalibracji.',
-                  ),
-                ],
-              ),
+            child: const TabBar(
+              labelColor: _cText,
+              unselectedLabelColor: _cMuted,
+              indicatorColor: _cAccent,
+              tabs: <Tab>[
+                Tab(text: 'Surowy GSR'),
+                Tab(text: 'Odchylka po kalibracji'),
+              ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: TabBarView(
+              children: <Widget>[
+                _buildChart(
+                  points: rawPoints,
+                  markers: _markers,
+                  minX: rawMinX,
+                  maxX: rawMaxX,
+                  minY: _minY,
+                  maxY: _maxY,
+                  axisLabel: 'R [ohm]',
+                  emptyHint: 'Brak probek. Polacz urzadzenie i rozpocznij pomiar.',
+                  onTouchedSpot: (FlSpot? spot) {
+                    if (!mounted) {
+                      return;
+                    }
+                    setState(() {
+                      _selectedRawSpot = spot;
+                    });
+                  },
+                ),
+                _buildChart(
+                  points: deviationPoints,
+                  markers: deviationMarkers,
+                  minX: devMinX,
+                  maxX: devMaxX,
+                  minY: devMinY,
+                  maxY: devMaxY,
+                  axisLabel: 'Delta R [ohm]',
+                  emptyHint: _baselineOhm == null
+                      ? 'Kliknij Kalibruj, aby ustawic punkt odniesienia.'
+                      : 'Brak probek po kalibracji.',
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -548,19 +642,19 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
         final Widget leftColumn = Column(
           children: <Widget>[
             _buildConnectionGroup(),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Row(
               children: <Widget>[
                 Expanded(child: _statCard('Ostatnia', _formatOhm(_lastFilteredOhm))),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(child: _statCard('Srednia', _formatOhm(_meanY))),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Row(
               children: <Widget>[
                 Expanded(child: _statCard('Probki', '$visibleCount/${_points.length}')),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(child: _statCard('Bledy', '$_errorCount')),
               ],
             ),
@@ -589,7 +683,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                 valueTextBuilder: (double value) => '${value.round()} probek',
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             _buildControlGroup(
               title: 'Skalowanie osi',
               child: Column(
@@ -605,13 +699,13 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                       activeThumbColor: _cAccent,
                       title: const Text(
                         'Automatyczna skala osi Y',
-                        style: TextStyle(color: _cText, fontSize: 13, fontWeight: FontWeight.w600),
+                        style: TextStyle(color: _cText, fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                       subtitle: Text(
                         _autoScaleY
                             ? 'Zakres: ${_compactNumber(_autoMinY)} - ${_compactNumber(_autoMaxY)} ohm'
                             : 'Tryb reczny: ustawiasz maksymalna wartosc osi Y',
-                        style: const TextStyle(color: _cMuted, fontSize: 12),
+                        style: const TextStyle(color: _cMuted, fontSize: 11),
                       ),
                       onChanged: (bool v) {
                         setState(() {
@@ -620,7 +714,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                       },
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   _buildSliderWithInput(
                     label: 'Zakres osi Y (max)',
                     unit: 'ohm',
@@ -650,7 +744,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Expanded(flex: 6, child: leftColumn),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(flex: 5, child: rightColumn),
             ],
           );
@@ -659,7 +753,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
         return Column(
           children: <Widget>[
             leftColumn,
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             rightColumn,
           ],
         );
@@ -673,12 +767,12 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
       child: _buildControlGroup(
         title: 'Polaczenie i sesja',
         child: Wrap(
-          spacing: 10,
-          runSpacing: 10,
+          spacing: 6,
+          runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             SizedBox(
-              width: 240,
+              width: 190,
               child: DropdownButtonFormField<String>(
                 initialValue: _selectedPort,
                 dropdownColor: _cPanelAlt,
@@ -718,6 +812,8 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF20275A),
                 foregroundColor: _cText,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
             ),
             FilledButton.icon(
@@ -727,6 +823,8 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               style: FilledButton.styleFrom(
                 backgroundColor: _cAccent,
                 foregroundColor: const Color(0xFF081726),
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
             ),
             OutlinedButton.icon(
@@ -736,6 +834,8 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               style: OutlinedButton.styleFrom(
                 foregroundColor: _cText,
                 side: const BorderSide(color: Color(0xFF3A457C)),
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
             ),
             OutlinedButton.icon(
@@ -745,6 +845,8 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               style: OutlinedButton.styleFrom(
                 foregroundColor: _cText,
                 side: const BorderSide(color: Color(0xFF3A457C)),
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
             ),
             FilledButton.tonalIcon(
@@ -754,10 +856,34 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF27306A),
                 foregroundColor: _cText,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              ),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _addMarker,
+              icon: const Icon(Icons.bookmark_add_outlined),
+              label: const Text('Dodaj znacznik'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF2F2A73),
+                foregroundColor: _cText,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: _markers.isNotEmpty ? _clearMarkers : null,
+              icon: const Icon(Icons.bookmarks_outlined),
+              label: const Text('Wyczysc znaczniki'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _cText,
+                side: const BorderSide(color: Color(0xFF3A457C)),
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               ),
             ),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: BoxDecoration(
                 color: const Color(0x221B2558),
                 borderRadius: BorderRadius.circular(10),
@@ -768,9 +894,22 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                     ? 'Kalibracja: brak punktu odniesienia'
                     : 'Baseline: ${_formatOhm(_baselineOhm!)}'
                         '${_baselineSetAt == null ? '' : ' @ ${_baselineSetAt!.hour.toString().padLeft(2, '0')}:${_baselineSetAt!.minute.toString().padLeft(2, '0')}:${_baselineSetAt!.second.toString().padLeft(2, '0')}'}',
-                style: const TextStyle(color: _cMuted, fontSize: 12),
+                style: const TextStyle(color: _cMuted, fontSize: 11),
               ),
             ),
+            if (_markers.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0x221B2558),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF3A457C)),
+                ),
+                child: Text(
+                  'Znaczniki: ${_markers.length} (ostatnia probka: ${_markers.last.sampleIndex})',
+                  style: const TextStyle(color: _cMuted, fontSize: 11),
+                ),
+              ),
           ],
         ),
       ),
@@ -780,7 +919,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
   Widget _buildControlGroup({required String title, required Widget child}) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(7),
       decoration: BoxDecoration(
         color: const Color(0x161D4771),
         borderRadius: BorderRadius.circular(12),
@@ -793,12 +932,12 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             title,
             style: const TextStyle(
               color: _cMuted,
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.2,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
           child,
         ],
       ),
@@ -819,7 +958,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
     bool enabled = true,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
       decoration: BoxDecoration(
         color: _cPanelAlt,
         borderRadius: BorderRadius.circular(12),
@@ -832,11 +971,11 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             '$label: ${valueTextBuilder(value)}',
             style: const TextStyle(
               color: _cText,
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Row(
             children: <Widget>[
               Expanded(
@@ -848,9 +987,9 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                   onChanged: enabled ? onSliderChanged : null,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               SizedBox(
-                width: 115,
+                width: 95,
                 child: TextField(
                   enabled: enabled,
                   controller: controller,
@@ -881,7 +1020,7 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
 
   Widget _statCard(String label, String value) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         color: _cPanel,
         borderRadius: BorderRadius.circular(12),
@@ -894,17 +1033,17 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
             label,
             style: const TextStyle(
               color: _cMuted,
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 3),
           Text(
             value,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: _cText,
-              fontSize: 16,
+              fontSize: 13,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -915,12 +1054,14 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
 
   Widget _buildChart({
     required List<FlSpot> points,
+    List<_SampleMarker> markers = const <_SampleMarker>[],
     required double minX,
     required double maxX,
     required double minY,
     required double maxY,
     required String axisLabel,
     String? emptyHint,
+    ValueChanged<FlSpot?>? onTouchedSpot,
   }) {
     final double effectiveMaxY = maxY <= minY ? minY + 1 : maxY;
     final List<LineChartBarData> series = points.isEmpty
@@ -939,6 +1080,24 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                   end: Alignment.bottomCenter,
                   colors: <Color>[Color(0x442E8B6B), Color(0x072E8B6B)],
                 ),
+              ),
+            ),
+            ...markers.map(
+              (_SampleMarker marker) => LineChartBarData(
+                spots: <FlSpot>[FlSpot(marker.x, marker.y)],
+                isCurved: false,
+                color: const Color(0xFFFFB347),
+                barWidth: 0,
+                dotData: FlDotData(
+                  show: true,
+                  getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(
+                    radius: 4,
+                    color: const Color(0xFFFFB347),
+                    strokeWidth: 1,
+                    strokeColor: const Color(0xFF1A1D36),
+                  ),
+                ),
+                belowBarData: BarAreaData(show: false),
               ),
             ),
           ];
@@ -966,7 +1125,42 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
               maxX: maxX <= minX ? minX + 1 : maxX,
               minY: minY,
               maxY: effectiveMaxY,
-              lineTouchData: LineTouchData(enabled: true),
+              clipData: FlClipData.all(),
+              lineTouchData: LineTouchData(
+                enabled: true,
+                touchCallback: (FlTouchEvent event, LineTouchResponse? touchResponse) {
+                  if (onTouchedSpot == null) {
+                    return;
+                  }
+                  final LineBarSpot? spot = touchResponse?.lineBarSpots?.isNotEmpty == true
+                      ? touchResponse!.lineBarSpots!.first
+                      : null;
+                  onTouchedSpot(spot);
+                },
+              ),
+              extraLinesData: ExtraLinesData(
+                verticalLines: markers
+                    .map(
+                      (_SampleMarker marker) => VerticalLine(
+                        x: marker.x,
+                        color: const Color(0x88FFB347),
+                        strokeWidth: 1,
+                        dashArray: <int>[6, 4],
+                        label: VerticalLineLabel(
+                          show: true,
+                          alignment: Alignment.bottomRight,
+                          padding: const EdgeInsets.only(top: 6, left: 8),
+                          style: const TextStyle(
+                            color: Color(0xFFFFD9A1),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          labelResolver: (VerticalLine line) => '${marker.sampleIndex}',
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
               gridData: FlGridData(
                 show: true,
                 horizontalInterval: (effectiveMaxY - minY) <= 0 ? 1 : (effectiveMaxY - minY) / 5,
@@ -985,34 +1179,67 @@ class _GsrDashboardPageState extends State<GsrDashboardPage> {
                   sideTitles: SideTitles(showTitles: false),
                 ),
                 leftTitles: AxisTitles(
+                  axisNameSize: 26,
                   axisNameWidget: Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(axisLabel, style: const TextStyle(color: _cMuted)),
+                    child: Text(
+                      axisLabel,
+                      style: const TextStyle(
+                        color: _cText,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                   sideTitles: SideTitles(
                     showTitles: true,
-                    reservedSize: 78,
+                    reservedSize: 86,
                     interval: (effectiveMaxY - minY) <= 0 ? 1 : (effectiveMaxY - minY) / 5,
                     getTitlesWidget: (double value, TitleMeta meta) {
-                      return Text(
-                        _compactNumber(value),
-                        style: const TextStyle(fontSize: 11, color: _cMuted),
+                      return SideTitleWidget(
+                        axisSide: meta.axisSide,
+                        space: 4,
+                        child: SizedBox(
+                          width: 58,
+                          child: Text(
+                            _compactNumber(value),
+                            softWrap: false,
+                            maxLines: 1,
+                            overflow: TextOverflow.clip,
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(fontSize: 11, color: _cMuted),
+                          ),
+                        ),
                       );
                     },
                   ),
                 ),
                 bottomTitles: AxisTitles(
+                  axisNameSize: 32,
                   axisNameWidget: const Padding(
                     padding: EdgeInsets.only(top: 8),
-                    child: Text('Czas [s]', style: TextStyle(color: _cMuted)),
+                    child: Text(
+                      'Czas [s]',
+                      style: TextStyle(
+                        color: _cText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                   sideTitles: SideTitles(
                     showTitles: true,
                     interval: (maxX - minX) <= 0 ? 1 : (maxX - minX) / 6,
                     getTitlesWidget: (double value, TitleMeta meta) {
-                      return Text(
-                        value.toStringAsFixed(1),
-                        style: const TextStyle(fontSize: 11, color: _cMuted),
+                      return SideTitleWidget(
+                        axisSide: meta.axisSide,
+                        space: 6,
+                        child: Text(
+                          value.toStringAsFixed(1),
+                          softWrap: false,
+                          maxLines: 1,
+                          style: const TextStyle(fontSize: 11, color: _cMuted),
+                        ),
                       );
                     },
                   ),
